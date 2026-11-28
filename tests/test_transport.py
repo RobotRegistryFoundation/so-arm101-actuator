@@ -197,3 +197,38 @@ def test_make_hal_actuator_is_lazy_and_named():
     a = make_hal_actuator()
     assert isinstance(a, TransportActuator)
     assert a.name == "so-arm101"
+    # transport_type=SOArm101Transport ensures empty motion_capabilities even before open.
+    assert a.motion_capabilities == frozenset()
+    assert a.stop_capabilities == frozenset({"estop", "stop", "emergency_stop", "halt"})
+
+
+def test_transport_close_delegates_to_actuator_close():
+    t, proto = _make_transport()
+    ser = MagicMock()
+    proto._serial = ser
+    t.close()
+    assert t._actuator._protocol is None
+    ser.close.assert_called_once()
+
+
+def test_arm_estop_drops_dead_protocol_on_oserror_while_keeping_latch():
+    from so_arm101_actuator.actuator import SOArm101Actuator
+
+    proto = MagicMock()
+    proto.read_position.side_effect = OSError("USB disconnected")
+    ser = MagicMock()
+    proto._serial = ser
+    arm = SOArm101Actuator(protocol=proto)
+
+    out = arm.execute(
+        envelope={"tool_name": "arm.estop", "tool_args": {}},
+        manifest_path="",
+        tier="read",
+        config={},
+    )
+    assert out.success is False
+    assert out.outcome_kind == "error"
+    assert out.telemetry["estopped"] is True
+    assert arm._latched() is True
+    assert arm._protocol is None
+    ser.close.assert_called_once()

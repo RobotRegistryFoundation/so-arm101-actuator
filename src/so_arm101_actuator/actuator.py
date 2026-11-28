@@ -481,7 +481,7 @@ def _parse_move_to_args(tool_args: dict) -> dict:
 
 
 class SOArm101Actuator:
-    """RobotRegistryFoundation/so-arm101-actuator v0.1.0 — RPN-000000000002.
+    """RobotRegistryFoundation/so-arm101-actuator v0.3.0 — RPN-000000000002.
 
     Constructed with an `SCSProtocol` (or compatible mock for tests). The
     default factory in `from_default_port` opens `/dev/ttyACM0` at 1 Mbps.
@@ -1544,7 +1544,14 @@ class SOArm101Actuator:
                 # given priority, four looping read-tier stop clients locked
                 # every arm.estop.clear and state read out (found in review).
                 with _bus(STOP_BUS_WAIT_S, stop=not already):
-                    transport.estop()
+                    try:
+                        transport.estop()
+                    except (OSError, IOError):
+                        # Drop the dead serial handle under the bus lock so the
+                        # next call can re-open after a USB replug; the estop
+                        # latch remains set.
+                        self._drop_protocol()
+                        raise
                     held = {joint: _config_module.ticks_to_rad(joint, ticks)
                             for joint, ticks in (self._held or {}).items()}
             except Exception as exc:  # noqa: BLE001 - the latch is already set

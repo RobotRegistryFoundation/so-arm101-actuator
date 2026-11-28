@@ -66,7 +66,7 @@ def _reject_eeprom_write(register: int) -> None:
 
 
 class SCSProtocol:
-    """Empty class shell — methods land in Tasks 6-8."""
+    """SCS/STS Feetech serial-bus servo wire protocol."""
 
     def __init__(self, serial) -> None:  # noqa: ANN001 — duck-typed
         self._serial = serial
