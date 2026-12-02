@@ -49,7 +49,7 @@ except ModuleNotFoundError as exc:  # castor-hal is optional and not on PyPI
         name="castor_hal",
     ) from exc
 
-from so_arm101_actuator.actuator import STOP_BUS_WAIT_S, SOArm101Actuator, _bus, _StopLatch
+from so_arm101_actuator.actuator import BUS_WAIT_S, STOP_BUS_WAIT_S, SOArm101Actuator, _bus, _StopLatch
 from so_arm101_actuator.errors import DeniedError
 
 
@@ -119,13 +119,7 @@ class SOArm101Transport(Transport):
             ) from exc
 
     def close(self) -> None:
-        proto = getattr(self._actuator, "_protocol", None)
-        ser = getattr(proto, "_serial", None)
-        if ser is not None:
-            try:
-                ser.close()
-            except Exception:  # noqa: BLE001 — close is best-effort
-                pass
+        self._actuator.close()
 
     # -- actuation / sensing ----------------------------------------------
     def set_goal(self, goal) -> GoalResult:
@@ -149,7 +143,10 @@ class SOArm101Transport(Transport):
 
     def read_state(self) -> TransportState:
         try:
-            st = self._actuator.read_state()
+            with _bus(BUS_WAIT_S):
+                st = self._actuator.read_state()
+        except DeniedError as exc:
+            raise TransportError(TransportErrorCode.TIMEOUT, str(exc)) from exc
         except (IOError, OSError) as exc:
             raise TransportError(TransportErrorCode.IO_ERROR, str(exc)) from exc
         return TransportState(
@@ -168,30 +165,34 @@ class SOArm101Transport(Transport):
         The gateway path refuses motion too only when it uses that same actuator
         instance (see the module note).
 
-        What is held is chosen once per latch: the goal a joint was last sent
-        when it is holding that goal, otherwise where it reads. A repeated stop
-        re-sends the same goals. It used to re-read the encoders every time, and
-        under gravity each reading is the sagged pose, so every repeat lowered
-        the goal by the sag: 9 cm in 8 s of stops 0.2 s apart (EV-03,
-        simulation, October 2026).
-
-        FAIL-SAFE: the latch is set FIRST, before the bus hold is attempted —
-        so if the link is down (``open`` raises) or the hold cannot be sent, the
+        FAIL-SAFE: the latch is set FIRST, before taking the bus lock or
+        attempting the hold — so if the link is down or the bus is busy, the
         arm stays e-stopped and refuses new motion (``clear_estop`` + retry to
-        recover), rather than silently accepting motion after a stop we
-        couldn't confirm. We fail toward stopped, never toward movable.
+        recover). We fail toward stopped, never toward movable. Which goals are
+        held is chosen once per latch (see ``SOArm101Actuator._hold_pose``), so
+        repeated stops do not ratchet a loaded arm down by its sag.
 
         That holds when this method is called. castor-hal's ``TransportActuator``
         calls ``open()`` before it dispatches, so if the port cannot be opened
         the stop fails as ``not_connected`` before this method runs, and nothing
-        latches."""
-        self._latch()._estopped = True
-        self.open()
+        latches.
+        """
+        latch = self._latch()
+        already = bool(latch._estopped)
+        latch._estopped = True
         try:
-            self._actuator._hold_pose()
-        except (IOError, OSError) as exc:
+            with _bus(STOP_BUS_WAIT_S, stop=not already):
+                self.open()
+                try:
+                    self._actuator._hold_pose()
+                except (IOError, OSError) as exc:
+                    self._actuator._drop_protocol()
+                    raise TransportError(
+                        TransportErrorCode.IO_ERROR, f"e-stop could not command hold: {exc}"
+                    ) from exc
+        except DeniedError as exc:
             raise TransportError(
-                TransportErrorCode.IO_ERROR, f"e-stop could not command hold: {exc}"
+                TransportErrorCode.TIMEOUT, f"e-stop could not acquire bus: {exc}"
             ) from exc
 
     def clear_estop(self) -> None:
@@ -221,10 +222,19 @@ def make_hal_actuator(config_dict: dict | None = None):
     the ``so-arm101`` entry point (``SOArm101Actuator``) is the one that moves
     the arm.
     """
+    import inspect
+
     from castor_hal.actuator import TransportActuator
 
+    kwargs = {}
+    # castor-hal 0.2.0+ declares a lazy actuator's tools from transport_type, so
+    # the gateway sees no motion tools before the first execute. Older castor-hal
+    # has no such argument and advertises every tool (its fail-safe default).
+    if "transport_type" in inspect.signature(TransportActuator.__init__).parameters:
+        kwargs["transport_type"] = SOArm101Transport
     return TransportActuator(
         factory=SOArm101Transport.from_config,
         name="so-arm101",
         description=SOArm101Transport.description,
+        **kwargs,
     )
