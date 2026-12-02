@@ -197,7 +197,12 @@ def test_make_hal_actuator_is_lazy_and_named():
     a = make_hal_actuator()
     assert isinstance(a, TransportActuator)
     assert a.name == "so-arm101"
-    # transport_type=SOArm101Transport ensures empty motion_capabilities even before open.
+    # transport_type=SOArm101Transport (castor-hal 0.2.0+) declares no motion
+    # tools even before open; older castor-hal has no transport_type.
+    import inspect
+
+    if "transport_type" not in inspect.signature(TransportActuator.__init__).parameters:
+        return
     assert a.motion_capabilities == frozenset()
     assert a.stop_capabilities == frozenset({"estop", "stop", "emergency_stop", "halt"})
 

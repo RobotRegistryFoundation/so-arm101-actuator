@@ -167,7 +167,15 @@ class SOArm101Transport(Transport):
 
         FAIL-SAFE: the latch is set FIRST, before taking the bus lock or
         attempting the hold — so if the link is down or the bus is busy, the
-        arm stays e-stopped and refuses new motion.
+        arm stays e-stopped and refuses new motion (``clear_estop`` + retry to
+        recover). We fail toward stopped, never toward movable. Which goals are
+        held is chosen once per latch (see ``SOArm101Actuator._hold_pose``), so
+        repeated stops do not ratchet a loaded arm down by its sag.
+
+        That holds when this method is called. castor-hal's ``TransportActuator``
+        calls ``open()`` before it dispatches, so if the port cannot be opened
+        the stop fails as ``not_connected`` before this method runs, and nothing
+        latches.
         """
         latch = self._latch()
         already = bool(latch._estopped)
@@ -214,11 +222,19 @@ def make_hal_actuator(config_dict: dict | None = None):
     the ``so-arm101`` entry point (``SOArm101Actuator``) is the one that moves
     the arm.
     """
+    import inspect
+
     from castor_hal.actuator import TransportActuator
 
+    kwargs = {}
+    # castor-hal 0.2.0+ declares a lazy actuator's tools from transport_type, so
+    # the gateway sees no motion tools before the first execute. Older castor-hal
+    # has no such argument and advertises every tool (its fail-safe default).
+    if "transport_type" in inspect.signature(TransportActuator.__init__).parameters:
+        kwargs["transport_type"] = SOArm101Transport
     return TransportActuator(
         factory=SOArm101Transport.from_config,
-        transport_type=SOArm101Transport,
         name="so-arm101",
         description=SOArm101Transport.description,
+        **kwargs,
     )

@@ -9,6 +9,7 @@ capabilities:
   - arm.reach
   - arm.reach_point
   - arm.move_to
+  - arm.grip
   - arm.state
   - status.report
   - arm.estop
@@ -33,6 +34,7 @@ with checked, paced workspace motion and a best-effort software hold (`arm.estop
 - `arm.reach` — move to the offset `ready` pose (checked & paced).
 - `arm.reach_point` — closed-loop encoder-steered reach within the workspace.
 - `arm.move_to` — analytic tool-down Cartesian IK move (checked & paced).
+- `arm.grip` — open or close the gripper within its calibrated travel (actuate/commission).
 - `arm.state` — read joint angles, forward-kinematics tip pose, and tool name.
 - `status.report` — read joint positions and best-effort motor temperatures.
 - `arm.estop` — best-effort software hold and latch (read/actuate/commission).
