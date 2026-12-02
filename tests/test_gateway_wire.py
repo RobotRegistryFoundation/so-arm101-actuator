@@ -50,6 +50,19 @@ TOOL_TIERS = {
 }
 
 
+def _footer(key, body: str, kid: str) -> str:
+    """A ROBOT-MD-SIG footer the installed robot-md-gateway accepts: v2 (signed
+    over its MANIFEST_SIG_CONTEXT + body) when the gateway has it, else the
+    pre-v2 footer over the bare body."""
+    try:
+        from robot_md_gateway.manifest_provenance import MANIFEST_SIG_CONTEXT
+    except ImportError:
+        sig = base64.b64encode(key.sign(body.encode("utf-8"))).decode("ascii")
+        return f"<!-- ROBOT-MD-SIG kid={kid} sig={sig} -->"
+    sig = base64.b64encode(key.sign(MANIFEST_SIG_CONTEXT + body.encode("utf-8"))).decode("ascii")
+    return f"<!-- ROBOT-MD-SIG v=2 kid={kid} sig={sig} -->"
+
+
 @pytest.fixture
 def signed_manifest(tmp_path) -> tuple[Path, bytes]:
     """The fixture geometry, signed the way a real ROBOT.md is.
@@ -59,9 +72,8 @@ def signed_manifest(tmp_path) -> tuple[Path, bytes]:
     """
     key = Ed25519PrivateKey.generate()
     body = Path(FIXTURE_MANIFEST).read_text()
-    signature = base64.b64encode(key.sign(body.encode("utf-8"))).decode("ascii")
     path = tmp_path / "ROBOT.md"
-    path.write_text(f"{body}\n<!-- ROBOT-MD-SIG kid={KID} sig={signature} -->\n")
+    path.write_text(f"{body}\n{_footer(key, body, KID)}\n")
     pub_pem = key.public_key().public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
